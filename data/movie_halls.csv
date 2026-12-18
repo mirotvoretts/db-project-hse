@@ -1,0 +1,7 @@
+hall_id,hall_number,screen_type,hall_type,sound_system
+1,1,standard,regular,Dolby Digital
+2,2,imax,regular,IMAX 12-channel
+3,3,4dx,regular,Dolby Atmos
+4,4,3d,regular,Dolby Atmos
+5,5,standard,vip,Dolby Atmos
+6,6,standard,private,Dolby Digital
