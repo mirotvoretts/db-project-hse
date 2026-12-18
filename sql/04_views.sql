@@ -1,4 +1,3 @@
--- CinemaMax, вариант 9. Установка трёх представлений в одной транзакции.
 BEGIN;
 
 -- 1. Цена по расписанию и цены реальных продаж. Один тариф на один сеанс.
@@ -40,12 +39,10 @@ FROM totals
 WHERE visits > 0;
 
 -- 3. Максимум прогнозной кассы при фиксированных залах, стартах и тарифах.
--- Только свободные для замены сеансы ближайших семи дней, начиная с завтра.
 CREATE OR REPLACE VIEW v_optimal_schedule AS
 WITH capacity AS (
     SELECT hall_id, COUNT(*) AS seats FROM hall_seats GROUP BY hall_id
 ), timeline AS (
-    -- Соседние сеансы определяем ДО исключения сеансов с билетами.
     SELECT s.*,
            LEAD(starts_at) OVER (PARTITION BY hall_id ORDER BY starts_at) AS next_start,
            MAX(starts_at + m.duration_minutes * INTERVAL '1 minute') OVER (
@@ -60,7 +57,6 @@ WITH capacity AS (
       AND (s.previous_end IS NULL OR s.previous_end <= s.starts_at)
       AND NOT EXISTS (SELECT 1 FROM tickets t WHERE t.screening_id = s.screening_id)
 ), history AS (
-    -- Сеансы без продаж входят в расчёт с нулём.
     SELECT s.screening_id, s.movie_id, s.hall_id, EXTRACT(HOUR FROM s.starts_at) AS hr,
            c.seats, COUNT(t.ticket_id) AS sold
     FROM screenings s
@@ -69,7 +65,6 @@ WITH capacity AS (
     WHERE s.starts_at >= CURRENT_DATE - 28 AND s.starts_at < CURRENT_DATE
     GROUP BY s.screening_id, c.seats
 ), demand AS (
-    -- Популярность фильма в этот час в данном зале по доле проданных мест.
     SELECT movie_id, hall_id, hr, COUNT(*) AS sample_size,
            SUM(sold) / SUM(seats) AS fill_rate
     FROM history
