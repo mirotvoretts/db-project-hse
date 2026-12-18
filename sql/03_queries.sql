@@ -1,5 +1,3 @@
--- CinemaMax, вариант 9. PostgreSQL. Каждый запрос запускается отдельно.
-
 -- 1. Средняя фактическая заполняемость за семь полных дней до сегодня.
 WITH capacity AS (
     SELECT hall_id, COUNT(*) AS seats
@@ -21,7 +19,6 @@ HAVING AVG(p.visits) > 0.90 * c.seats
 ORDER BY avg_occupancy_pct DESC, h.hall_number;
 
 -- 2. Более 30 разных дат фактического показа и средняя оценка строго ниже 5.
--- LEFT JOIN сохраняет дни без отзывов. AVG пропускает отсутствующие оценки.
 SELECT m.title, ROUND(AVG(r.rating), 2) AS avg_rating
 FROM movies m
 JOIN screenings s USING (movie_id)
