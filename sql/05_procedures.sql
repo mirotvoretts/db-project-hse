@@ -45,7 +45,7 @@ $$;
 CREATE PROCEDURE adjust_schedule(OUT added INT, OUT removed INT, OUT moved INT)
 LANGUAGE plpgsql AS $$
 DECLARE
-    checked_at TIMESTAMP := LOCALTIMESTAMP;
+    checked_at TIMESTAMP := CURRENT_TIMESTAMP;
     week_ago TIMESTAMP := checked_at - INTERVAL '7 days';
     week_ahead TIMESTAMP := checked_at + INTERVAL '7 days';
     popular_movie_id INT;
@@ -54,13 +54,14 @@ DECLARE
     unpopular_sales NUMERIC;
     popular_price NUMERIC;
     popular_duration INTERVAL;
+    screening_to_move INT;
+    new_hall_id INT;
 BEGIN
     added := 0;
     removed := 0;
     moved := 0;
 
-    LOCK TABLE screenings IN SHARE ROW EXCLUSIVE MODE;
-    LOCK TABLE tickets IN SHARE MODE;
+    LOCK TABLE screenings;
 
     WITH screening_sales AS (
         SELECT s.screening_id, s.movie_id, s.ticket_price, count(t.ticket_id) AS sales
@@ -92,31 +93,35 @@ BEGIN
                 AND NOT EXISTS (SELECT 1 FROM tickets t WHERE t.screening_id = s.screening_id)
             ORDER BY s.starts_at, s.screening_id LIMIT 1
         );
-        GET DIAGNOSTICS removed = ROW_COUNT;
+        IF FOUND THEN
+            removed := 1;
+        END IF;
     END IF;
 
     WITH hall_sizes AS (
         SELECT hall_id, count(*) AS capacity FROM hall_seats GROUP BY hall_id
-    ), better_hall AS (
-        SELECT s.screening_id, target_hall.hall_id
-        FROM screenings s
-        JOIN hall_sizes current_hall ON current_hall.hall_id = s.hall_id
-        JOIN movie_halls original ON original.hall_id = s.hall_id
-        JOIN movie_halls target ON target.hall_type = original.hall_type AND target.hall_id <> original.hall_id
-        JOIN hall_sizes target_hall ON target_hall.hall_id = target.hall_id
-        WHERE s.movie_id = popular_movie_id AND s.starts_at > checked_at AND s.starts_at < week_ahead
-            AND target_hall.capacity >= popular_sales
-            AND abs(target_hall.capacity - popular_sales) < abs(current_hall.capacity - popular_sales)
-            AND NOT EXISTS (SELECT 1 FROM tickets t WHERE t.screening_id = s.screening_id)
-            AND NOT EXISTS (
-                SELECT 1 FROM screenings other JOIN movies m ON m.movie_id = other.movie_id
-                WHERE other.hall_id = target_hall.hall_id AND other.starts_at < s.starts_at + popular_duration
-                    AND other.starts_at + make_interval(mins => m.duration_minutes) > s.starts_at
-            )
-        ORDER BY s.starts_at, target_hall.capacity, s.screening_id, target_hall.hall_id LIMIT 1
     )
-    UPDATE screenings s SET hall_id = b.hall_id FROM better_hall b WHERE s.screening_id = b.screening_id;
-    GET DIAGNOSTICS moved = ROW_COUNT;
+    SELECT s.screening_id, target_hall.hall_id INTO screening_to_move, new_hall_id
+    FROM screenings s
+    JOIN hall_sizes current_hall ON current_hall.hall_id = s.hall_id
+    JOIN movie_halls original ON original.hall_id = s.hall_id
+    JOIN movie_halls target ON target.hall_type = original.hall_type AND target.hall_id <> original.hall_id
+    JOIN hall_sizes target_hall ON target_hall.hall_id = target.hall_id
+    WHERE s.movie_id = popular_movie_id AND s.starts_at > checked_at AND s.starts_at < week_ahead
+        AND target_hall.capacity >= popular_sales
+        AND abs(target_hall.capacity - popular_sales) < abs(current_hall.capacity - popular_sales)
+        AND NOT EXISTS (SELECT 1 FROM tickets t WHERE t.screening_id = s.screening_id)
+        AND NOT EXISTS (
+            SELECT 1 FROM screenings other JOIN movies m ON m.movie_id = other.movie_id
+            WHERE other.hall_id = target_hall.hall_id AND other.starts_at < s.starts_at + popular_duration
+                AND other.starts_at + make_interval(mins => m.duration_minutes) > s.starts_at
+        )
+    ORDER BY s.starts_at, target_hall.capacity, s.screening_id, target_hall.hall_id LIMIT 1;
+
+    IF FOUND THEN
+        UPDATE screenings SET hall_id = new_hall_id WHERE screening_id = screening_to_move;
+        moved := 1;
+    END IF;
 
     WITH hall_sizes AS (
         SELECT hs.hall_id, count(*) AS capacity FROM hall_seats hs
@@ -134,6 +139,8 @@ BEGIN
                 AND other.starts_at + make_interval(mins => m.duration_minutes) > slot.starts_at
         )
     ORDER BY slot.starts_at, h.capacity, h.hall_id LIMIT 1;
-    GET DIAGNOSTICS added = ROW_COUNT;
+    IF FOUND THEN
+        added := 1;
+    END IF;
 END;
 $$;

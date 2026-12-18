@@ -8,13 +8,16 @@ INSERT INTO movie_halls (hall_number, screen_type, hall_type, sound_system) VALU
     (5, 'standard', 'vip', 'Dolby Atmos'),
     (6, 'standard', 'private', 'Dolby Digital');
 
+WITH layouts (hall_number, row_count, seats_per_row) AS (
+    VALUES (1, 12, 16), (2, 16, 16), (3, 10, 16), (4, 13, 16), (5, 4, 16), (6, 1, 2)
+)
 INSERT INTO hall_seats (hall_id, row_number, seat_number)
 SELECT hall_id, row_number, seat_number
 FROM movie_halls
-JOIN (VALUES (1, 12, 16), (2, 16, 16), (3, 10, 16), (4, 13, 16), (5, 4, 16), (6, 1, 2))
-    AS layouts(hall_number, row_count, seats_per_row) USING (hall_number)
-CROSS JOIN generate_series(1, row_count) AS rows(row_number)
-CROSS JOIN generate_series(1, seats_per_row) AS seats(seat_number);
+JOIN layouts USING (hall_number)
+CROSS JOIN generate_series(1, 16) AS rows(row_number)
+CROSS JOIN generate_series(1, 16) AS seats(seat_number)
+WHERE row_number <= row_count AND seat_number <= seats_per_row;
 
 INSERT INTO movies (title, genre, duration_minutes, age_rating, premiere_date) VALUES
     ('Проект "Аве Мария"', 'sci-fi', 156, 12, DATE '2026-03-20'),
@@ -26,40 +29,55 @@ INSERT INTO movies (title, genre, duration_minutes, age_rating, premiere_date) V
     ('Дюна: Часть третья', 'sci-fi', 165, 16, DATE '2026-12-18'),
     ('Мстители: Судный день', 'action', 150, 12, DATE '2026-12-18');
 
+WITH slots (slot_number, starts_at) AS (
+    VALUES (1, TIME '00:30'), (2, TIME '10:00'), (3, TIME '15:00'), (4, TIME '19:30')
+), schedule AS (
+    SELECT h.hall_id, h.hall_number, day_number, slot_number, CURRENT_DATE + day_number + starts_at AS starts_at,
+           250 + h.hall_number * 50 + slot_number * 60 + CASE WHEN h.hall_type = 'regular' THEN 0 ELSE 400 END AS ticket_price,
+           (
+               SELECT movie_id FROM movies
+               WHERE premiere_date <= CURRENT_DATE + day_number
+               ORDER BY CASE WHEN premiere_date = CURRENT_DATE + day_number AND movie_id % 4 + 1 = h.hall_number THEN 0 ELSE 1 END,
+                        (movie_id + day_number + 180 + h.hall_number + slot_number) % 8
+               LIMIT 1
+           ) AS movie_id
+    FROM movie_halls h
+    CROSS JOIN generate_series(-180, 21) AS days(day_number)
+    CROSS JOIN slots
+    WHERE day_number <> 0
+        AND NOT (h.hall_number = 3 AND day_number BETWEEN 1 AND 7 AND slot_number = 3)
+)
 INSERT INTO screenings (movie_id, hall_id, starts_at, ticket_price)
-SELECT m.movie_id, h.hall_id, CURRENT_DATE + day_number + starts_at,
-       250 + h.hall_number * 50 + slot_number * 60 + CASE WHEN h.hall_type = 'regular' THEN 0 ELSE 400 END
-FROM movie_halls h
-CROSS JOIN generate_series(-180, 21) AS days(day_number)
-CROSS JOIN (VALUES (1, TIME '00:30'), (2, TIME '10:00'), (3, TIME '15:00'), (4, TIME '19:30')) AS slots(slot_number, starts_at)
-CROSS JOIN LATERAL (
-    SELECT movie_id
-    FROM movies
-    WHERE premiere_date <= CURRENT_DATE + day_number
-    ORDER BY CASE WHEN premiere_date = CURRENT_DATE + day_number AND movie_id % 4 + 1 = h.hall_number THEN 0 ELSE 1 END,
-             (movie_id + day_number + 180 + h.hall_number + slot_number) % 8
-    LIMIT 1
-) m
-WHERE day_number <> 0
-    AND NOT (h.hall_number = 3 AND day_number BETWEEN 1 AND 7 AND slot_number = 3)
-ORDER BY day_number, h.hall_number, slot_number;
+SELECT movie_id, hall_id, starts_at, ticket_price FROM schedule
+WHERE movie_id IS NOT NULL
+ORDER BY day_number, hall_number, slot_number;
 
+WITH name_parts (part_number, male_name, female_name, male_patronymic, female_patronymic, male_surname, female_surname) AS (
+    VALUES
+        (0, 'Александр', 'Анна', 'Андреевич', 'Андреевна', 'Дунаев', 'Волкова'),
+        (1, 'Артём', 'Валерия', 'Александрович', 'Артёмовна', 'Михайловский', 'Зайцева'),
+        (2, 'Дмитрий', 'Дарья', 'Викторович', 'Викторовна', 'Ким', 'Ким'),
+        (3, 'Иван', 'Екатерина', 'Денисович', 'Денисовна', 'Бортич', 'Козлова'),
+        (4, 'Сергей', 'Елена', 'Иванович', 'Ивановна', 'Лебедев', 'Лебедева'),
+        (5, 'Максим', 'Ирина', 'Ильич', 'Ильинична', 'Петров', 'Морозова'),
+        (6, 'Михаил', 'Ксения', 'Максимович', 'Николаевна', 'Новиков', 'Новикова'),
+        (7, 'Илья', 'Мария', 'Олегович', 'Олеговна', 'Орлов', 'Орлова'),
+        (8, 'Павел', 'Миланья', 'Павлович', 'Павловна', 'Смирнов', 'Смирнова'),
+        (9, 'Тимофей', 'София', 'Михайлович', 'Сергеевна', 'Соколов', 'Соколова')
+), viewer_numbers AS (
+    SELECT viewer_number, (viewer_number - 1) / 2 AS name_number
+    FROM generate_series(1, 120000) AS viewers(viewer_number)
+)
 INSERT INTO viewers (full_name, birth_date)
 SELECT CASE WHEN viewer_number % 2 = 1
-            THEN concat_ws(' ', male_names[name_number % 10 + 1], male_patronymics[name_number / 100 % 10 + 1], male_surnames[name_number / 10 % 10 + 1])
-            ELSE concat_ws(' ', female_names[name_number % 10 + 1], female_patronymics[name_number / 100 % 10 + 1], female_surnames[name_number / 10 % 10 + 1]) END,
+            THEN n.male_name || ' ' || p.male_patronymic || ' ' || s.male_surname
+            ELSE n.female_name || ' ' || p.female_patronymic || ' ' || s.female_surname END,
        CASE WHEN viewer_number <= 100000 THEN DATE '1965-01-01' + viewer_number * 37 % 14500
             ELSE CURRENT_DATE - 4000 + viewer_number % 365 END
-FROM generate_series(1, 120000) AS viewers(viewer_number)
-CROSS JOIN LATERAL (VALUES ((viewer_number - 1) / 2)) AS names(name_number)
-CROSS JOIN (VALUES (
-    ARRAY['Александр', 'Артём', 'Дмитрий', 'Иван', 'Сергей', 'Максим', 'Михаил', 'Илья', 'Павел', 'Тимофей'],
-    ARRAY['Анна', 'Валерия', 'Дарья', 'Екатерина', 'Елена', 'Ирина', 'Ксения', 'Мария', 'Миланья', 'София'],
-    ARRAY['Андреевич', 'Александрович', 'Викторович', 'Денисович', 'Иванович', 'Ильич', 'Максимович', 'Олегович', 'Павлович', 'Михайлович'],
-    ARRAY['Андреевна', 'Артёмовна', 'Викторовна', 'Денисовна', 'Ивановна', 'Ильинична', 'Николаевна', 'Олеговна', 'Павловна', 'Сергеевна'],
-    ARRAY['Дунаев', 'Михайловский', 'Ким', 'Бортич', 'Лебедев', 'Петров', 'Новиков', 'Орлов', 'Смирнов', 'Соколов'],
-    ARRAY['Волкова', 'Зайцева', 'Ким', 'Козлова', 'Лебедева', 'Морозова', 'Новикова', 'Орлова', 'Смирнова', 'Соколова']
-)) AS names_list(male_names, female_names, male_patronymics, female_patronymics, male_surnames, female_surnames)
+FROM viewer_numbers
+JOIN name_parts n ON n.part_number = name_number % 10
+JOIN name_parts p ON p.part_number = name_number / 100 % 10
+JOIN name_parts s ON s.part_number = name_number / 10 % 10
 ORDER BY viewer_number;
 
 WITH hall_capacities AS (
@@ -88,8 +106,9 @@ SELECT screening_id, seat_id, viewer_id,
        CASE WHEN status = 'booked' OR seat_position % 4 <> 0 THEN 'online' ELSE 'box_office' END,
        CASE WHEN viewer_id > 100000 THEN 'child' WHEN seat_position % 7 = 0 THEN 'discounted' ELSE 'adult' END,
        status,
-       CASE WHEN status = 'booked' THEN LOCALTIMESTAMP WHEN seat_position % 4 <> 0 THEN LEAST(starts_at - INTERVAL '2 hours', LOCALTIMESTAMP) END,
-       CASE WHEN status <> 'booked' THEN LEAST(starts_at - INTERVAL '1 hour', LOCALTIMESTAMP) END,
+       CASE WHEN status = 'booked' THEN CURRENT_TIMESTAMP::timestamp
+            WHEN seat_position % 4 <> 0 THEN LEAST(starts_at - INTERVAL '2 hours', CURRENT_TIMESTAMP::timestamp) END,
+       CASE WHEN status <> 'booked' THEN LEAST(starts_at - INTERVAL '1 hour', CURRENT_TIMESTAMP::timestamp) END,
        CASE WHEN status <> 'booked' THEN ticket_price - CASE WHEN viewer_id > 100000 THEN 100 WHEN seat_position % 7 = 0 THEN 50 ELSE 0 END END
 FROM seed_tickets;
 
@@ -120,16 +139,12 @@ SELECT ticket_id, 1
 FROM tickets
 WHERE status = 'used';
 
-WITH redemption AS (
-    UPDATE tickets SET paid_price = paid_price - 10
-    WHERE ticket_id = (
-        SELECT ticket_id FROM tickets
-        WHERE status = 'paid' AND viewer_id IN (SELECT viewer_id FROM tickets WHERE status = 'used')
-        ORDER BY ticket_id LIMIT 1
-    )
-    RETURNING ticket_id
-)
 INSERT INTO loyalty_transactions (ticket_id, points)
-SELECT ticket_id, -1 FROM redemption;
+SELECT ticket_id, -1 FROM tickets
+WHERE status = 'paid' AND viewer_id IN (SELECT viewer_id FROM tickets WHERE status = 'used')
+ORDER BY ticket_id LIMIT 1;
+
+UPDATE tickets SET paid_price = paid_price - 10
+WHERE ticket_id = (SELECT ticket_id FROM loyalty_transactions WHERE points = -1);
 
 COMMIT;

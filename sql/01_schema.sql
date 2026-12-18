@@ -115,8 +115,8 @@ DECLARE
     screening_hall_id INT;
     seat_hall_id INT;
 BEGIN
-    SELECT hall_id INTO screening_hall_id FROM screenings WHERE screening_id = NEW.screening_id FOR SHARE;
-    SELECT hall_id INTO seat_hall_id FROM hall_seats WHERE seat_id = NEW.seat_id FOR SHARE;
+    SELECT hall_id INTO screening_hall_id FROM screenings WHERE screening_id = NEW.screening_id FOR UPDATE;
+    SELECT hall_id INTO seat_hall_id FROM hall_seats WHERE seat_id = NEW.seat_id FOR UPDATE;
 
     IF screening_hall_id <> seat_hall_id THEN
         RAISE EXCEPTION 'Место должно находиться в зале сеанса';
@@ -150,7 +150,7 @@ CREATE FUNCTION check_used_ticket() RETURNS TRIGGER LANGUAGE plpgsql AS $$
 DECLARE
     ticket_status TEXT;
 BEGIN
-    SELECT status INTO ticket_status FROM tickets WHERE ticket_id = NEW.ticket_id FOR SHARE;
+    SELECT status INTO ticket_status FROM tickets WHERE ticket_id = NEW.ticket_id FOR UPDATE;
 
     IF ticket_status <> 'used' THEN
         RAISE EXCEPTION 'Для отзыва или начисления баллов нужен использованный билетик';
