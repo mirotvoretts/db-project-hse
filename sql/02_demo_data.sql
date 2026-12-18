@@ -41,6 +41,7 @@ CROSS JOIN LATERAL (
     LIMIT 1
 ) m
 WHERE day_number <> 0
+    AND NOT (h.hall_number = 3 AND day_number BETWEEN 1 AND 7 AND slot_number = 3)
 ORDER BY day_number, h.hall_number, slot_number;
 
 INSERT INTO viewers (full_name, birth_date)
