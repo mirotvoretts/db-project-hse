@@ -25,7 +25,7 @@ JOIN screenings s USING (movie_id)
 LEFT JOIN tickets t USING (screening_id)
 LEFT JOIN reviews r USING (ticket_id)
 WHERE s.starts_at < LOCALTIMESTAMP
-GROUP BY m.movie_id, m.title
+GROUP BY m.movie_id
 HAVING COUNT(DISTINCT s.starts_at::date) > 30 AND AVG(r.rating) < 5
 ORDER BY AVG(r.rating), m.movie_id;
 
